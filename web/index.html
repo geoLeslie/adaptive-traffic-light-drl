@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Traffic light replay: fixed timer vs queue rule vs DQN</title>
+  <meta name="description" content="Side-by-side replay of SUMO test episodes comparing a PKJI fixed-time signal, a queue-based rule and a deep Q-network controller.">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Overpass', 'system-ui', 'sans-serif'] },
+          colors: {
+            concrete: '#E3E6E5',
+            slab: '#EEF0EE',
+            asphalt: { DEFAULT: '#262B30', soft: '#3A4148', mute: '#69727A' },
+            sign: { DEFAULT: '#1D4F91', deep: '#163C6E', tint: '#DCE5F1' },
+            go: '#12A150',
+            amber: '#F0A500',
+            stop: '#D62839',
+            pkji: '#0B8580',
+            qrule: '#7A5AA6',
+            dqn: '#1D4F91',
+          },
+        },
+      },
+    };
+  </script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="bg-concrete text-asphalt font-sans antialiased">
+
+  <a href="#replay" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:bg-sign focus:text-white focus:px-4 focus:py-2 focus:rounded">Skip to replay</a>
+
+  <!-- Header -->
+  <header class="site-header relative z-40 bg-slab"><div class="mx-auto max-w-[1400px] px-5 sm:px-8 py-4 flex items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <span class="signal-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="font-bold tracking-tight">Adaptive traffic light control</span>
+    </div>
+    <nav class="hidden sm:flex gap-6 text-sm font-semibold text-asphalt-soft">
+      <a class="hover:text-sign" href="#replay">Replay</a>
+      <a class="hover:text-sign" href="#episode-results">This episode</a>
+      <a class="hover:text-sign" href="#overall">All test episodes</a>
+      <a class="hover:text-sign" href="#how">How to read it</a>
+    </nav>
+    </div>
+  </header>
+
+  <!-- Hero -->
+  <section class="mx-auto max-w-[1400px] px-5 sm:px-8 pt-10 sm:pt-16 pb-8 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] gap-10 lg:gap-16 items-end">
+    <div>
+      <h1 class="hero-title font-black tracking-tight leading-[0.92]">
+        <span class="block"><span id="hero-count" class="tabular-nums">581</span> cars.</span>
+        <span class="block hero-sub">Three ways to time the light.</span>
+      </h1>
+      <p class="mt-6 max-w-[58ch] text-lg leading-relaxed text-asphalt-soft">
+        Replays of held-out SUMO test episodes. Every intersection below receives exactly the same
+        vehicles at the same moments. Only the logic that decides when the signal switches is different.
+      </p>
+    </div>
+
+    <div>
+      <h2 class="text-sm font-semibold text-asphalt-mute mb-3">Choose a traffic pattern</h2>
+      <div id="episode-picker" role="radiogroup" aria-label="Traffic pattern" class="grid grid-cols-1 min-[440px]:grid-cols-2 gap-2"></div>
+    </div>
+  </section>
+
+  <!-- Sticky playback bar -->
+  <div id="replay" class="sticky top-0 z-30 bg-concrete/90 backdrop-blur border-y border-asphalt/10">
+    <div class="mx-auto max-w-[1400px] px-5 sm:px-8 py-3 flex flex-wrap items-center gap-x-5 gap-y-3">
+      <div class="flex items-center gap-2">
+        <button id="btn-play" type="button" class="ctrl-btn w-11 h-11 rounded-full bg-asphalt text-white grid place-items-center" aria-label="Play">
+          <svg id="icon-play" viewBox="0 0 24 24" class="w-5 h-5 ml-0.5" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+          <svg id="icon-pause" viewBox="0 0 24 24" class="w-5 h-5 hidden" fill="currentColor" aria-hidden="true"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>
+        </button>
+        <button id="btn-restart" type="button" class="ctrl-btn w-9 h-9 rounded-full text-asphalt-soft hover:bg-asphalt/10 grid place-items-center" aria-label="Restart from the beginning">
+          <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg>
+        </button>
+      </div>
+
+      <div class="tabular-nums leading-tight">
+        <div class="text-2xl font-extrabold"><span id="clock">00:00</span><span class="text-asphalt-mute font-semibold text-base"> / <span id="clock-end">00:00</span></span></div>
+        <div class="text-xs text-asphalt-mute">simulated time</div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-asphalt-mute" id="speed-label">Speed</span>
+        <div id="speed-group" role="radiogroup" aria-labelledby="speed-label" class="flex rounded-full bg-asphalt/10 p-0.5"></div>
+      </div>
+
+      <label class="flex-1 min-w-[220px] flex items-center gap-3">
+        <span class="sr-only">Seek simulated time</span>
+        <input id="scrubber" type="range" min="0" max="2400" step="1" value="0" class="scrubber w-full">
+      </label>
+
+      <span class="hidden xl:inline text-xs text-asphalt-mute">Space to play, arrow keys to step</span>
+    </div>
+  </div>
+
+  <!-- Episode note -->
+  <section class="mx-auto max-w-[1400px] px-5 sm:px-8 pt-6">
+    <div id="episode-note" class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[15px] leading-relaxed"></div>
+  </section>
+
+  <!-- Intersections -->
+  <main class="mx-auto max-w-[1400px] px-5 sm:px-8 pt-6">
+    <div id="panels" class="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-8"></div>
+
+    <!-- Running total -->
+    <section class="mt-10" aria-labelledby="race-title">
+      <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+        <h2 id="race-title" class="text-xl font-extrabold tracking-tight">Time vehicles have spent stopped so far</h2>
+        <p class="text-sm text-asphalt-mute">Sum of halted vehicles on all four approaches, every second. Shorter is better.</p>
+      </div>
+      <div id="race" class="space-y-3"></div>
+    </section>
+
+    <!-- Queue chart -->
+    <section class="mt-14" aria-labelledby="chart-title">
+      <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+        <h2 id="chart-title" class="text-xl font-extrabold tracking-tight">Vehicles waiting at the intersection</h2>
+        <p class="text-sm text-asphalt-mute">10-second rolling average. Click or drag on the chart to jump in time.</p>
+      </div>
+      <div id="chart-legend" class="flex flex-wrap gap-5 text-sm mb-3"></div>
+      <div class="relative">
+        <canvas id="queue-chart" class="w-full h-[240px] cursor-crosshair touch-none" role="img" aria-label="Line chart of total queued vehicles over time for the three controllers"></canvas>
+        <div id="chart-tip" class="pointer-events-none absolute top-2 hidden rounded-md bg-asphalt text-white text-xs px-3 py-2 tabular-nums shadow-lg"></div>
+      </div>
+    </section>
+
+    <!-- Episode results -->
+    <section id="episode-results" class="mt-16 scroll-mt-24" aria-labelledby="ep-title">
+      <h2 id="ep-title" class="text-3xl font-black tracking-tight">How this episode ended</h2>
+      <p id="ep-sub" class="mt-2 text-asphalt-soft max-w-[70ch]"></p>
+      <div id="episode-table" class="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-10 gap-y-8"></div>
+    </section>
+
+    <!-- Overall results -->
+    <section id="overall" class="mt-20 scroll-mt-24" aria-labelledby="overall-title">
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 id="overall-title" class="text-3xl font-black tracking-tight">Across all 100 test episodes</h2>
+          <p class="mt-2 text-asphalt-soft max-w-[70ch]">
+            Seeds 80 to 99, twenty episodes per traffic pattern. The replay above is one of these.
+            Values are mean and standard deviation per episode.
+          </p>
+        </div>
+        <div id="metric-group" role="radiogroup" aria-label="Metric" class="flex flex-wrap rounded-full bg-asphalt/10 p-0.5"></div>
+      </div>
+      <div class="mt-6 overflow-x-auto">
+        <table class="w-full min-w-[640px] text-left tabular-nums">
+          <thead id="overall-head"></thead>
+          <tbody id="overall-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- How to read -->
+    <section id="how" class="mt-20 mb-16 scroll-mt-24 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-10" aria-labelledby="how-title">
+      <div>
+        <h2 id="how-title" class="text-3xl font-black tracking-tight">How to read the replay</h2>
+        <p class="mt-3 text-asphalt-soft max-w-[60ch]">
+          Vehicles drive on the left, as in Indonesia. Each approach has one incoming lane, 200&nbsp;m long.
+          Car counts and signal states come from SUMO every simulated second. Positions inside a queue are drawn for clarity, not measured.
+        </p>
+      </div>
+      <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-5 text-[15px]">
+        <div><dt class="font-bold flex items-center gap-2"><span class="legend-car" style="--c:#DDE3E8"></span>Stopped car</dt><dd class="text-asphalt-soft mt-1">Shades toward amber and red as the longest wait on that approach grows past 30&nbsp;s and 90&nbsp;s.</dd></div>
+        <div><dt class="font-bold flex items-center gap-2"><span class="legend-car" style="--c:#AEB8C1"></span>Approaching car</dt><dd class="text-asphalt-soft mt-1">On the approach but still moving.</dd></div>
+        <div><dt class="font-bold flex items-center gap-2"><span class="legend-car" style="--c:#FFFFFF"></span>Crossing car</dt><dd class="text-asphalt-soft mt-1">Reached its exit road during that second, drawn with its real turn (straight, left or right).</dd></div>
+        <div><dt class="font-bold flex items-center gap-2"><span class="inline-flex gap-1"><i class="lamp bg-go"></i><i class="lamp bg-amber"></i><i class="lamp bg-stop"></i></span>Signal</dt><dd class="text-asphalt-soft mt-1">3 s yellow and 1 s all-red after every switch. Green lasts 10 to 60 s for every controller.</dd></div>
+        <div class="sm:col-span-2"><dt class="font-bold">Data</dt><dd class="text-asphalt-soft mt-1">
+          <code class="text-[13px] break-all">results/replays/per_second/</code> and <code class="text-[13px] break-all">results/eval/final_test_summary_table.csv</code>,
+      </dl>
+    </section>
+  </main>
+
+  <footer class="border-t border-asphalt/10">
+    <div class="mx-auto max-w-[1400px] px-5 sm:px-8 py-6 text-sm text-asphalt-mute">
+      SUMO 1.28.0, Stable-Baselines3 DQN. Selected model: dqn_full_s100.
+    </div>
+  </footer>
+
+  <noscript><p class="p-8">This replay needs JavaScript.</p></noscript>
+
+  <script src="data/replays.js"></script>
+  <script src="js/intersection.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
