@@ -1,0 +1,76 @@
+/* Small additions Tailwind utilities do not cover. */
+
+:root {
+  --asphalt: #262B30;
+  --sign: #1D4F91;
+}
+
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition: none !important; animation: none !important; }
+}
+
+.tabular-nums, .tabular-nums * { font-variant-numeric: tabular-nums; }
+
+/* Hero: the vehicle count is the headline, set big and tight. */
+.hero-title { font-size: clamp(3.2rem, 8vw, 7.5rem); letter-spacing: -0.035em; }
+.hero-title .hero-sub { font-size: 0.4em; letter-spacing: -0.02em; line-height: 1.05; margin-top: 0.35em; color: #3A4148; }
+
+/* Header mark: a three-lamp signal head. */
+.signal-mark {
+  display: inline-flex; flex-direction: column; gap: 3px;
+  padding: 4px 5px; border-radius: 6px; background: var(--asphalt);
+}
+.signal-mark i { width: 7px; height: 7px; border-radius: 50%; display: block; }
+.signal-mark i:nth-child(1) { background: #D62839; }
+.signal-mark i:nth-child(2) { background: #F0A500; }
+.signal-mark i:nth-child(3) { background: #12A150; }
+
+.lamp { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+
+.legend-car {
+  width: 18px; height: 10px; border-radius: 3px; display: inline-block;
+  background: var(--c); box-shadow: inset 0 0 0 1px rgba(38, 43, 48, .35);
+}
+
+/* Focus that is visible on both light and dark surfaces. */
+:focus-visible { outline: 3px solid var(--sign); outline-offset: 2px; }
+.ctrl-btn:focus-visible { outline-offset: 3px; }
+
+/* Episode picker */
+.ep-btn { transition: background-color .15s, color .15s, box-shadow .15s; }
+.ep-btn[aria-checked="true"] { background: var(--asphalt); color: #fff; }
+.ep-btn[aria-checked="true"] .ep-meta { color: #C3CAD0; }
+.ep-btn[aria-checked="false"]:hover { background: #fff; }
+
+/* Segmented controls */
+.seg { transition: background-color .15s, color .15s; }
+.seg[aria-checked="true"] { background: #fff; color: var(--asphalt); box-shadow: 0 1px 2px rgba(38, 43, 48, .15); }
+
+/* Timeline scrubber */
+.scrubber { appearance: none; -webkit-appearance: none; height: 28px; background: transparent; cursor: pointer; }
+.scrubber::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 3px;
+  background: linear-gradient(to right, var(--asphalt) 0 var(--p, 0%), rgba(38, 43, 48, .18) var(--p, 0%) 100%);
+}
+.scrubber::-moz-range-track { height: 6px; border-radius: 3px; background: rgba(38, 43, 48, .18); }
+.scrubber::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--asphalt); }
+.scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%;
+  background: #fff; border: 4px solid var(--asphalt);
+}
+.scrubber::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 4px solid var(--asphalt); }
+
+/* Decision chip that pops over an intersection */
+.chip {
+  opacity: 0; transform: translate(-50%, 6px);
+  transition: opacity .18s ease-out, transform .18s ease-out;
+}
+.chip.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* Race bars */
+.race-fill { transition: width .12s linear; }
+
+/* Header: soft drop shadow to separate it from the page. */
+.site-header { box-shadow: 0 1px 2px rgba(38, 43, 48, .08), 0 4px 12px rgba(38, 43, 48, .08); }
