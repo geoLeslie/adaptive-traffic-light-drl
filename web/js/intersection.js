@@ -232,8 +232,8 @@
   // Distance (px) from the stop line to the centre of the k-th car in a queue.
   const slot = (k) => 1 + CAR_L / 2 + k * SPACING;
 
-  function newCar(s, stopped, w) {
-    return { s, w: w || 0, stopF: stopped ? 1 : 0 };
+  function newCar(s, stopped, w, serial) {
+    return { s, serial, w: w || 0, stopF: stopped ? 1 : 0 };
   }
 
   function waitTarget(k, q, maxWait) {
@@ -249,6 +249,17 @@
       codes.split(',').forEach((code) => {
         leaves[Math.max(0, i - LAG)][APPROACHES.indexOf(code[0])].push(code[1]);
       });
+    });
+    // Replay the same front removals as stepSecond, including count corrections.
+    // This lets a seek rebuild the same visual IDs without replaying the animation.
+    run._front = run.veh.map((counts, a) => {
+      const first = new Uint32Array(run.n);
+      first[0] = a * 1024;
+      for (let i = 1; i < run.n; i++) {
+        const removed = Math.min(counts[i-1], leaves[i][a].length);
+        first[i] = first[i-1] + Math.max(removed, counts[i-1] - counts[i]);
+      }
+      return first;
     });
     return leaves;
   }
@@ -282,7 +293,7 @@
     resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.max(200, Math.round(this.canvas.clientWidth * dpr));
-      if (this.canvas.width === w) return;
+      if (this.canvas.width === w && this.scale) return;
       this.canvas.width = w;
       this.canvas.height = w;
       this.scale = w / S;
@@ -313,7 +324,7 @@
         for (let k = 0; k < veh; k++) {
           const stopped = k < q;
           const s = stopped ? slot(k) : slot(q) + (k - q + 1) * SPACING * 2.4;
-          list.push(newCar(s, stopped, stopped ? waitTarget(k, q, wait) : 0));
+          list.push(newCar(s, stopped, stopped ? waitTarget(k, q, wait) : 0, run._front[a][i] + k));
         }
         return list;
       });
@@ -328,16 +339,16 @@
         const code = APPROACHES[a];
         turns.forEach((turn, j) => {
           const car = list.shift();
-          if (car) this.particles.push({ code: code + turn, s0: car.s, start: clock + j * 0.25, dur: this.crossDur });
+          if (car) this.particles.push({ code: code + turn, s0: car.s, serial: car.serial, start: clock + j * 0.25, dur: this.crossDur });
         });
         const target = run.veh[a][i];
         while (list.length > target) {            // counts disagree with the crossing events (rare)
           const car = list.shift();
-          this.particles.push({ code: code + 's', s0: car.s, start: clock, dur: this.crossDur });
+          this.particles.push({ code: code + 's', s0: car.s, serial: car.serial, start: clock, dur: this.crossDur });
         }
         while (list.length < target) {            // a vehicle entered the approach
           const last = list[list.length - 1];
-          list.push(newCar(Math.max(ARM_LEN + CAR_L, last ? last.s + SPACING : 0), false, 0));
+          list.push(newCar(Math.max(ARM_LEN + CAR_L, last ? last.s + SPACING : 0), false, 0, run._front[a][i] + list.length));
         }
       }
     }
@@ -406,6 +417,17 @@
       const done = this.finished(t);
       const phase = done ? -1 : run.phase[i];
 
+      this.forEachVehicle(t, clock, (...args) => drawCar(ctx, ...args),
+        (name, hidden) => this.drawOverflow(ctx, name, hidden, ARM_LEN - 12));
+
+      // Signal heads, drawn last so cars never cover them.
+      for (const name of APPROACHES) this.drawSignal(ctx, name, phase);
+    }
+
+    // Both renderers share the same reconstructed trajectories and turn events.
+    forEachVehicle(t, clock, carAt, overflow) {
+      const run = this.run;
+      const i = this.index(t);
       for (let a = 0; a < 4; a++) {
         const name = APPROACHES[a];
         const { p, d } = IN[name];
@@ -413,11 +435,11 @@
         const q = Math.min(run.q[a][i], this.cars[a].length);
         let hidden = 0;
         this.cars[a].forEach((car, k) => {
-          if (car.s > ARM_LEN + CAR_L) { if (k < q) hidden++; return; }
+          if (overflow && car.s > ARM_LEN + CAR_L) { if (k < q) hidden++; return; }
           const color = mix(COLORS.approach, waitColor(car.w), car.stopF);
-          drawCar(ctx, p[0] - d[0] * car.s, p[1] - d[1] * car.s, ang, color, 1);
+          carAt(p[0] - d[0] * car.s, p[1] - d[1] * car.s, ang, color, 1, car.serial);
         });
-        if (hidden > 0) this.drawOverflow(ctx, name, hidden, ARM_LEN - 12);
+        if (hidden > 0) overflow(name, hidden);
       }
 
       // Cars crossing the junction: first the last stretch of their approach lane, then the turn.
@@ -428,20 +450,17 @@
         if (e < pre) {
           const { p, d } = IN[pt.code[0]];
           const s = pre > 0 ? pt.s0 * (1 - Math.max(0, e) / pre) : 0;
-          drawCar(ctx, p[0] - d[0] * s, p[1] - d[1] * s, Math.atan2(d[1], d[0]), COLORS.crossing, 1);
+          carAt(p[0] - d[0] * s, p[1] - d[1] * s, Math.atan2(d[1], d[0]), COLORS.crossing, 1, pt.serial);
           alive.push(pt);
           continue;
         }
         const f = (e - pre) / pt.dur;
         if (f >= 1) continue;
         const pose = crossingPose(pt.code, f);
-        drawCar(ctx, pose.x, pose.y, pose.ang, COLORS.crossing, pose.alpha);
+        carAt(pose.x, pose.y, pose.ang, COLORS.crossing, pose.alpha, pt.serial);
         alive.push(pt);
       }
       this.particles = alive;
-
-      // Signal heads, drawn last so cars never cover them.
-      for (const name of APPROACHES) this.drawSignal(ctx, name, phase);
     }
 
     drawSignal(ctx, name, phase) {
@@ -487,5 +506,5 @@
   }
 
   window.IntersectionView = IntersectionView;
-  window.TrafficColors = { waitColor, signalColor };
+  window.TrafficColors = { waitColor, signalColor, go: COLORS.go, amber: COLORS.amber };
 })();

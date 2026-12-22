@@ -428,8 +428,10 @@
     }
     ORDER.forEach((id) => {
       views[id].advance(state.t, state.clock, state.speed);
-      views[id].draw(state.t, state.clock);
     });
+    if (!drawStreet?.(state.t, state.clock)) {
+      ORDER.forEach(id => views[id].draw(state.t, state.clock));
+    }
     chart.draw(state.t);
     updateStats();
     requestAnimationFrame(frame);
@@ -467,6 +469,7 @@
   buildPicker();
   buildSpeed();
   buildPanels();
+  const drawStreet = window.StreetReplay?.mount(ORDER.map(id => views[id]));
   buildRace();
   buildLegend();
   buildMetricGroup();
@@ -475,11 +478,22 @@
   chart.resize();
   // Optional deep link, e.g. index.html?ep=stress&t=1500&paused (handy for demos and recordings).
   const params = new URLSearchParams(location.search);
-  const epParam = D.episodes.findIndex((e) => e.scenario === params.get('ep') || e.id === params.get('ep'));
+  // The landing view shows busy approaches and contrasting phases at 28:46.
+  const landing = !params.has('ep') && !params.has('t');
+  const requested = landing ? 'stress' : params.get('ep');
+  const epParam = D.episodes.findIndex((e) => e.scenario === requested || e.id === requested);
   selectEpisode(Math.max(0, epParam), false);
   if (params.has('t')) seek(Number(params.get('t')) || 0);
+  else if (landing && epParam >= 0) seek(1726);
   if (!reduceMotion && !params.has('paused')) setPlaying(true);
   requestAnimationFrame(frame);
+
+  // Start at the three-way comparison while preserving deep links and scroll history.
+  if (!location.hash && !window.scrollY && performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') {
+    const tools = $('camera-tools');
+    tools.style.scrollMarginTop = ($('replay').offsetHeight + 12) + 'px';
+    tools.scrollIntoView({block: 'start', behavior: 'instant'});
+  }
 
   // Redraw static layers once the web font is ready so canvas labels use Overpass.
   if (document.fonts && document.fonts.ready) {

@@ -1,3 +1,11 @@
+@font-face {
+  font-family: Overpass;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../fonts/overpass-latin.woff2') format('woff2');
+}
+
 /* Small additions Tailwind utilities do not cover. */
 
 :root {
@@ -74,3 +82,76 @@ html { scroll-behavior: smooth; }
 
 /* Header: soft drop shadow to separate it from the page. */
 .site-header { box-shadow: 0 1px 2px rgba(38, 43, 48, .08), 0 4px 12px rgba(38, 43, 48, .08); }
+
+/* Linked camera controls and optional focus on a single controller. */
+#camera-tools:not([hidden]) {
+  display:flex; align-items:center; gap:12px 22px; flex-wrap:wrap;
+  margin:0 0 20px; scroll-margin-top:92px; font-weight:700; font-size:14px;
+}
+#camera-hint { color:#48535d; font-weight:500; flex:1; }
+#camera-tools:not(.in-3d) .camera-actions { display:none; }
+#camera-tools:not(.in-3d):has(#camera-orbit:enabled) #camera-hint { display:none; }
+.view-options, .camera-actions { display:flex; align-items:center; gap:3px; }
+.view-options { padding:4px; background:#ced4d4; border-radius:12px; }
+#camera-tools button { padding:7px 14px; border-radius:9px; min-height:36px; }
+#camera-tools button:hover { background:#fff; }
+#camera-tools button[aria-pressed=true] { background:var(--asphalt); color:white; }
+#camera-tools button:disabled { opacity:.4; }
+.camera-actions button { background:#f6f8f7; }
+.camera-actions button:not(:last-child) { font:600 20px/1 system-ui; width:36px; padding:0!important; }
+.camera-actions { margin-left:auto; }
+.street-view,.compass { display:none; }
+#panels.in-3d .street-view {
+  display:block; position:absolute; inset:0; width:100%; height:100%; border-radius:16px;
+  touch-action:none; cursor:grab; user-select:none;
+}
+#panels.in-3d .street-view.dragging { cursor:grabbing; }
+#panels.in-3d canvas:first-child { visibility:hidden; }
+#panels [data-chip],#panels [data-done] { z-index:2; pointer-events:none; }
+#panels .inspect-view,.compass {
+  position:absolute; top:12px; height:34px; width:34px; border-radius:50%;
+  align-items:center; justify-content:center; background:rgba(28,37,43,.85);
+  color:white; box-shadow:0 1px 5px #18243226;
+}
+#panels .inspect-view { right:12px; display:flex; }
+#panels .inspect-view:hover { background:var(--sign); }
+.inspect-view[aria-pressed=true] path { d:path('M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5'); }
+#panels.in-3d .compass { display:flex; left:12px; font-size:12px; font-weight:800; pointer-events:none; }
+.compass i { position:absolute; inset:0; transform:rotate(var(--bearing)); }
+.compass i::before {
+  content:''; position:absolute; left:13px; top:1px;
+  border-bottom:7px solid #ff7169; border-inline:4px solid transparent;
+}
+#panels.inspecting { display:block; }
+#panels.inspecting article:not(.focused) { display:none; }
+#panels.inspecting .focused header p { min-height:0; }
+#panels.inspecting.in-3d .focused .relative { height:clamp(320px,61vh,850px); }
+#panels.inspecting.in-3d .focused canvas:first-child { position:absolute; width:100%; height:100%; }
+#panels.inspecting:not(.in-3d) .focused .relative { max-width:75vh; margin-inline:auto; }
+@media (min-width:768px) {
+  #panels.inspecting dl { grid-template-columns:1.5fr repeat(4,1fr); }
+  #panels.inspecting dl>div { grid-column:auto; }
+}
+@media (max-width:850px) {
+  #camera-tools:not([hidden]) { gap:8px; scroll-margin-top:175px; }
+  #camera-hint { order:3; flex-basis:100%; }
+  #camera-tools button { padding:6px 9px; font-size:13px; }
+}
+@media (pointer:coarse) {
+  #camera-tools.in-3d #camera-hint { font-size:0; }
+  #camera-tools.in-3d #camera-hint::after { content:'Drag to rotate · Pinch to zoom · Two fingers to pan'; font-size:14px; }
+}
+#camera-tools:not(.in-3d) #wait-colors { display:none; }
+#wait-colors { display:inline-flex; align-items:center; gap:8px; background:#f6f8f7; }
+#wait-colors::before {
+  content:''; width:24px; height:10px; border-radius:3px;
+  background:linear-gradient(90deg,#dce4eb,#f3c95c 45%,#d62839);
+}
+@media (max-width:690px) {
+  .camera-actions { margin-left:0; }
+  #camera-tools.in-3d { scroll-margin-top:180px; }
+}
+#episode-picker { scroll-margin-top: 3rem; }
+@media (max-width:690px) {
+  #pattern-link { order:2; margin-left:auto; font-size:13px; }
+}

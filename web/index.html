@@ -6,32 +6,8 @@
   <title>Traffic light replay: fixed timer vs queue rule vs DQN</title>
   <meta name="description" content="Side-by-side replay of SUMO test episodes comparing a PKJI fixed-time signal, a queue-based rule and a deep Q-network controller.">
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: { sans: ['Overpass', 'system-ui', 'sans-serif'] },
-          colors: {
-            concrete: '#E3E6E5',
-            slab: '#EEF0EE',
-            asphalt: { DEFAULT: '#262B30', soft: '#3A4148', mute: '#69727A' },
-            sign: { DEFAULT: '#1D4F91', deep: '#163C6E', tint: '#DCE5F1' },
-            go: '#12A150',
-            amber: '#F0A500',
-            stop: '#D62839',
-            pkji: '#0B8580',
-            qrule: '#7A5AA6',
-            dqn: '#1D4F91',
-          },
-        },
-      },
-    };
-  </script>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/utilities.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body class="bg-concrete text-asphalt font-sans antialiased">
@@ -111,6 +87,20 @@
 
   <!-- Intersections -->
   <main class="mx-auto max-w-[1400px] px-5 sm:px-8 pt-6">
+    <div id="camera-tools" hidden>
+      <div class="view-options" role="group" aria-label="Intersection view">
+        <button type="button" id="camera-orbit">3D orbit</button>
+        <button type="button" id="camera-map">Overhead</button>
+      </div>
+      <button type="button" id="wait-colors" aria-pressed="true" title="Color vehicles by estimated waiting time">Wait colors</button>
+      <a href="#episode-picker" class="text-sign font-bold" id="pattern-link">Traffic patterns ↑</a>
+      <span id="camera-hint">Drag to rotate · Scroll to zoom · Shift + drag to pan</span>
+      <div class="camera-actions" role="group" aria-label="Shared camera">
+        <button type="button" id="camera-farther" aria-label="Zoom out">−</button>
+        <button type="button" id="camera-closer" aria-label="Zoom in">+</button>
+        <button type="button" id="camera-reset">Reset view</button>
+      </div>
+    </div>
     <div id="panels" class="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-8"></div>
 
     <!-- Running total -->
@@ -167,6 +157,7 @@
       <div>
         <h2 id="how-title" class="text-3xl font-black tracking-tight">How to read the replay</h2>
         <p class="mt-3 text-asphalt-soft max-w-[60ch]">
+          The 3D view opens with <b>Wait colors</b> on, using the same legend as the overhead map. Turn it off to see individual paint colors. Vehicle styles are illustrative.
           Vehicles drive on the left, as in Indonesia. Each approach has one incoming lane, 200&nbsp;m long.
           The number of cars on every approach, how many are stopped, the signal and each car's turn come from SUMO every simulated second.
           SUMO positions are not in the data, so where a car sits on the road is drawn: cars enter at the end of the road, drive up to the queue and stop behind the last car.
@@ -194,6 +185,7 @@
   <script src="data/replays.js"></script>
   <script src="js/intersection.js"></script>
   <script src="js/charts.js"></script>
+  <script src="js/street.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
