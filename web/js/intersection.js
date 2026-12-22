@@ -15,7 +15,8 @@
   const SL = J + 14;        // stop line distance from the centre (zebra sits in between)
   const CAR_L = 9, CAR_W = 6, SPACING = 11;
   const ARM_END = C + 4;    // distance from the centre to the canvas edge (+ a little)
-  const MAX_VISIBLE = Math.floor((ARM_END - SL - 6) / SPACING);
+  const ARM_LEN = ARM_END - SL;   // lane length visible on the canvas
+  const LAG = 2;                  // s a car spends between leaving its approach and reaching the exit road
 
   const COLORS = {
     ground: '#CBD2CD',
@@ -59,7 +60,7 @@
     const r = Math.round(lerp(a >> 16, b >> 16, f));
     const g = Math.round(lerp((a >> 8) & 255, (b >> 8) & 255, f));
     const bl = Math.round(lerp(a & 255, b & 255, f));
-    return `rgb(${r},${g},${bl})`;
+    return '#' + ((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1);
   }
 
   /** Car colour by how long the car has waited (s). */
@@ -103,12 +104,12 @@
       const ang = Math.atan2(ahead[1] - pos[1], ahead[0] - pos[0]) || Math.atan2(inn.d[1], inn.d[0]);
       return { x: pos[0], y: pos[1], ang, alpha: 1 };
     }
-    const s = ((f - SPLIT) / (1 - SPLIT)) * (ARM_END - SL);
+    const s = ((f - SPLIT) / (1 - SPLIT)) * (ARM_END + 12 - SL);
     return {
       x: p3[0] + out.d[0] * s,
       y: p3[1] + out.d[1] * s,
       ang: Math.atan2(out.d[1], out.d[0]),
-      alpha: f > 0.85 ? (1 - f) / 0.15 : 1,
+      alpha: 1,
     };
   }
 
@@ -227,6 +228,31 @@
     ctx.fillText('W', 16, C - R - 14);
   }
 
+  // ------------------------------------------------------------------ cars
+  // Distance (px) from the stop line to the centre of the k-th car in a queue.
+  const slot = (k) => 1 + CAR_L / 2 + k * SPACING;
+
+  function newCar(s, stopped, w) {
+    return { s, w: w || 0, stopF: stopped ? 1 : 0 };
+  }
+
+  function waitTarget(k, q, maxWait) {
+    return q > 1 ? maxWait * (1 - (k / q) * 0.85) : maxWait;
+  }
+
+  /** Cars that leave each approach at second i, with their real turn: the crossing events
+   *  of the exit road, moved LAG seconds earlier. Built once per run. */
+  function buildLeaves(run) {
+    const leaves = Array.from({ length: run.n }, () => [[], [], [], []]);
+    run.cross.forEach((codes, i) => {
+      if (!codes) return;
+      codes.split(',').forEach((code) => {
+        leaves[Math.max(0, i - LAG)][APPROACHES.indexOf(code[0])].push(code[1]);
+      });
+    });
+    return leaves;
+  }
+
   // ------------------------------------------------------------------ renderer
   class IntersectionView {
     constructor(canvas) {
@@ -234,20 +260,23 @@
       this.ctx = canvas.getContext('2d');
       this.staticLayer = document.createElement('canvas');
       this.run = null;
-      this.particles = [];
-      this.lastT = null;
+      this.crossDur = 3.2;
       this.onEvent = null; // callback(type, t) for decision chips
+      this.reset();
       this.resize();
     }
 
     setRun(run) {
       this.run = run;
+      if (!run._leaves) run._leaves = buildLeaves(run);
       this.reset();
     }
 
     reset() {
       this.particles = [];
+      this.cars = null;
       this.lastT = null;
+      this.lastClock = null;
     }
 
     resize() {
@@ -273,31 +302,95 @@
       return Math.floor(t) > this.run.t0 + this.run.n - 1;
     }
 
-    /** Spawn crossing cars and decision events for every whole second passed since the last call. */
+    /** Place exactly veh[a][i] cars on every approach: q stopped in line, the rest spread out behind. */
+    init(i) {
+      const run = this.run;
+      this.cars = APPROACHES.map((_, a) => {
+        const veh = run.veh[a][i];
+        const q = Math.min(run.q[a][i], veh);
+        const wait = run.wait[a][i];
+        const list = [];
+        for (let k = 0; k < veh; k++) {
+          const stopped = k < q;
+          const s = stopped ? slot(k) : slot(q) + (k - q + 1) * SPACING * 2.4;
+          list.push(newCar(s, stopped, stopped ? waitTarget(k, q, wait) : 0));
+        }
+        return list;
+      });
+    }
+
+    /** Apply the counts of simulated second i: cars leave in front, new cars enter at the far end. */
+    stepSecond(i, clock) {
+      const run = this.run;
+      for (let a = 0; a < 4; a++) {
+        const list = this.cars[a];
+        const turns = run._leaves[i][a];
+        const code = APPROACHES[a];
+        turns.forEach((turn, j) => {
+          const car = list.shift();
+          if (car) this.particles.push({ code: code + turn, s0: car.s, start: clock + j * 0.25, dur: this.crossDur });
+        });
+        const target = run.veh[a][i];
+        while (list.length > target) {            // counts disagree with the crossing events (rare)
+          const car = list.shift();
+          this.particles.push({ code: code + 's', s0: car.s, start: clock, dur: this.crossDur });
+        }
+        while (list.length < target) {            // a vehicle entered the approach
+          const last = list[list.length - 1];
+          list.push(newCar(Math.max(ARM_LEN + CAR_L, last ? last.s + SPACING : 0), false, 0));
+        }
+      }
+    }
+
+    /** Move cars toward their queue slot or toward the car ahead. Never overtakes, never reverses. */
+    update(dt, i, speed) {
+      if (dt <= 0) return;
+      const run = this.run;
+      const V = 22 * Math.min(Math.max(speed, 1), 6);   // px per real second
+      for (let a = 0; a < 4; a++) {
+        const list = this.cars[a];
+        const q = Math.min(run.q[a][i], list.length);
+        const wait = run.wait[a][i];
+        for (let k = 0; k < list.length; k++) {
+          const car = list[k];
+          let goal = k < q ? slot(k) : 0;
+          if (k > 0) goal = Math.max(goal, list[k - 1].s + SPACING);
+          if (car.s > goal) {
+            const gap = car.s - goal;
+            car.s -= Math.min(gap, V * dt * Math.min(1, 0.3 + gap / 30));
+          }
+          const stopped = k < q ? 1 : 0;
+          car.stopF += (stopped - car.stopF) * Math.min(1, dt * 6);
+          car.w += ((stopped ? waitTarget(k, q, wait) : 0) - car.w) * Math.min(1, dt * 5);
+        }
+      }
+    }
+
     advance(t, clock, speed) {
       const run = this.run;
       if (!run) return;
       const prev = this.lastT;
+      const dt = this.lastClock === null ? 0 : Math.min(0.1, Math.max(0, clock - this.lastClock));
       this.lastT = t;
-      if (prev === null || t < prev || t - prev > 30) {
+      this.lastClock = clock;
+      this.crossDur = Math.max(0.55, 3.2 / Math.max(speed, 0.01));
+      const i = this.index(t);
+
+      if (!this.cars || prev === null || t < prev || t - prev > 30) {
         this.particles = [];
+        this.init(i);
         return;
       }
-      const dur = Math.max(0.55, 3.2 / Math.max(speed, 0.01)); // real seconds per crossing
       for (let s = Math.floor(prev) + 1; s <= Math.floor(t); s++) {
-        const i = s - run.t0;
-        if (i < 0 || i >= run.n) continue;
-        const codes = run.cross[i];
-        if (codes) {
-          codes.split(',').forEach((code, k) => {
-            this.particles.push({ code, start: clock + k * 0.08, dur });
-          });
-        }
+        const k = s - run.t0;
+        if (k < 0 || k >= run.n) continue;
+        this.stepSecond(k, clock);
         if (this.onEvent) {
-          if (run.decision[i] === 2) this.onEvent('switch', s);
-          if (run.forcedSet && run.forcedSet.has(i)) this.onEvent('forced', s);
+          if (run.decision[k] === 2) this.onEvent('switch', s);
+          if (run.forcedSet && run.forcedSet.has(k)) this.onEvent('forced', s);
         }
       }
+      this.update(dt, i, speed);
       if (this.particles.length > 400) this.particles.splice(0, this.particles.length - 400);
     }
 
@@ -306,7 +399,7 @@
       const run = this.run;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(this.staticLayer, 0, 0);
-      if (!run) return;
+      if (!run || !this.cars) return;
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
 
       const i = this.index(t);
@@ -317,39 +410,29 @@
         const name = APPROACHES[a];
         const { p, d } = IN[name];
         const ang = Math.atan2(d[1], d[0]);
-        const q = done ? 0 : run.q[a][i];
-        const moving = done ? 0 : Math.max(0, run.veh[a][i] - q);
-        const maxWait = done ? 0 : run.wait[a][i];
-
-        // Stopped queue, front car at the stop line. Front cars have waited longest.
-        // Longer queues than the arm can show end in a "+N" badge in the last slot.
-        const shown = q > MAX_VISIBLE ? MAX_VISIBLE - 1 : q;
-        for (let k = 0; k < shown; k++) {
-          const s = 1 + CAR_L / 2 + k * SPACING;
-          const w = q > 1 ? maxWait * (1 - (k / q) * 0.85) : maxWait;
-          drawCar(ctx, p[0] - d[0] * s, p[1] - d[1] * s, ang, waitColor(w), 1);
-        }
-        if (q > MAX_VISIBLE) this.drawOverflow(ctx, name, q - shown, 1 + CAR_L / 2 + shown * SPACING + 4);
-
-        // Moving cars upstream of the queue: an illustrative steady flow.
-        const tail = 1 + CAR_L + shown * SPACING + 10;
-        const span = ARM_END - SL - tail;
-        if (moving > 0 && span > 20) {
-          const m = Math.min(moving, Math.floor(span / SPACING));
-          for (let k = 0; k < m; k++) {
-            const u = ((k + 0.5) / m + clock * 0.22) % 1;
-            const s = tail + span * (1 - u);
-            const alpha = Math.min(1, u / 0.12, (1 - u) / 0.12);
-            drawCar(ctx, p[0] - d[0] * s, p[1] - d[1] * s, ang, COLORS.approach, alpha);
-          }
-        }
+        const q = Math.min(run.q[a][i], this.cars[a].length);
+        let hidden = 0;
+        this.cars[a].forEach((car, k) => {
+          if (car.s > ARM_LEN + CAR_L) { if (k < q) hidden++; return; }
+          const color = mix(COLORS.approach, waitColor(car.w), car.stopF);
+          drawCar(ctx, p[0] - d[0] * car.s, p[1] - d[1] * car.s, ang, color, 1);
+        });
+        if (hidden > 0) this.drawOverflow(ctx, name, hidden, ARM_LEN - 12);
       }
 
-      // Crossing cars
+      // Cars crossing the junction: first the last stretch of their approach lane, then the turn.
       const alive = [];
       for (const pt of this.particles) {
-        const f = (clock - pt.start) / pt.dur;
-        if (f < 0) { alive.push(pt); continue; }
+        const e = clock - pt.start;
+        const pre = Math.min(1.2, pt.s0 / 80);
+        if (e < pre) {
+          const { p, d } = IN[pt.code[0]];
+          const s = pre > 0 ? pt.s0 * (1 - Math.max(0, e) / pre) : 0;
+          drawCar(ctx, p[0] - d[0] * s, p[1] - d[1] * s, Math.atan2(d[1], d[0]), COLORS.crossing, 1);
+          alive.push(pt);
+          continue;
+        }
+        const f = (e - pre) / pt.dur;
         if (f >= 1) continue;
         const pose = crossingPose(pt.code, f);
         drawCar(ctx, pose.x, pose.y, pose.ang, COLORS.crossing, pose.alpha);
